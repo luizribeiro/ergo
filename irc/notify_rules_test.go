@@ -7,6 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ergochat/ergo/irc/notifyrules"
 )
 
 const notifyISupportToken = "weblounge.org/NOTIFY"
@@ -124,5 +127,58 @@ func TestNotifyRulesRehashISupport(t *testing.T) {
 		if len(diff) != 1 || !reflect.DeepEqual(diff[0], []string{c.expected}) {
 			t.Errorf("%s: ISUPPORT changes %v, expected [[%s]]", c.name, diff, c.expected)
 		}
+	}
+}
+
+func TestNotifyRulesCache(t *testing.T) {
+	client := newMetadataTestNetwork(t).addClient(t, "alice", "alice")
+	assertLevel := func(when string, expected notifyrules.Level) {
+		t.Helper()
+		if got := client.NotifyRules().Level; got != expected {
+			t.Errorf("%s: cached level %d, expected %d", when, got, expected)
+		}
+	}
+	set := func(key, value string) {
+		if _, err := client.SetMetadata(key, value, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertLevel("no key", notifyrules.LevelUnset)
+	set(notifyrules.MetadataKey, "1 l=n q=#ops")
+	assertLevel("set", notifyrules.LevelNothing)
+	if !client.NotifyRules().Conversations["#ops"].Muted {
+		t.Errorf("set: #ops not muted")
+	}
+	set("weblounge.org/other", "1 l=a")
+	assertLevel("another key set", notifyrules.LevelNothing)
+	set(notifyrules.MetadataKey, "1 l=m")
+	assertLevel("changed", notifyrules.LevelMentions)
+	client.DeleteMetadata(notifyrules.MetadataKey)
+	assertLevel("deleted", notifyrules.LevelUnset)
+	set(notifyrules.MetadataKey, "1 l=n")
+	client.ClearMetadata()
+	assertLevel("cleared", notifyrules.LevelUnset)
+	client.UpdateMetadataFromPrereg(map[string]string{notifyrules.MetadataKey: "1 l=a"}, 10)
+	assertLevel("set before registration", notifyrules.LevelEvery)
+}
+
+func TestNotifyRulesAlwaysOnRestore(t *testing.T) {
+	n := newMetadataTestNetwork(t)
+	n.server.accounts.server = n.server
+	n.server.accounts.accountToClients = make(map[string][]*Client)
+	n.server.Config().Limits.NickLen = 32
+	account := ClientAccount{Name: "dora", NameCasefolded: "dora", Verified: true}
+	stored := map[string]string{notifyrules.MetadataKey: "1 l=n q=#den"}
+	lastSeen := map[string]time.Time{"": time.Now()}
+	n.server.AddAlwaysOnClient(account, nil, lastSeen, nil, nil, "", nil, stored)
+
+	dora := n.server.clients.Get("dora")
+	if dora == nil {
+		t.Fatal("always-on client not created")
+	}
+	rules := dora.NotifyRules()
+	if rules.Level != notifyrules.LevelNothing || !rules.Conversations["#den"].Muted {
+		t.Errorf("restored rules %#v, expected those of %#v", rules, stored[notifyrules.MetadataKey])
 	}
 }

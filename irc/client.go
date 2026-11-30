@@ -30,6 +30,7 @@ import (
 	"github.com/ergochat/ergo/irc/flatip"
 	"github.com/ergochat/ergo/irc/history"
 	"github.com/ergochat/ergo/irc/modes"
+	"github.com/ergochat/ergo/irc/notifyrules"
 	"github.com/ergochat/ergo/irc/oauth2"
 	"github.com/ergochat/ergo/irc/sno"
 	"github.com/ergochat/ergo/irc/utils"
@@ -130,6 +131,7 @@ type Client struct {
 	pushSubscriptionsExist  atomic.Uint32 // this is a cache on len(pushSubscriptions) != 0
 	pushQueue               pushQueue
 	metadata                map[string]string
+	notifyRules             notifyrules.Rules // parsed from metadata, so a push never parses
 	metadataThrottle        connection_limits.ThrottleDetails
 }
 
@@ -541,6 +543,7 @@ func (client *Client) restoreMetadata(metadata map[string]string) {
 	client.stateMutex.Lock()
 	defer client.stateMutex.Unlock()
 	client.metadata = metadata
+	client.refreshNotifyRules()
 }
 
 func (client *Client) resizeHistory(config *Config) {

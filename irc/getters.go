@@ -14,6 +14,7 @@ import (
 	"github.com/ergochat/ergo/irc/connection_limits"
 	"github.com/ergochat/ergo/irc/languages"
 	"github.com/ergochat/ergo/irc/modes"
+	"github.com/ergochat/ergo/irc/notifyrules"
 	"github.com/ergochat/ergo/irc/utils"
 	"github.com/ergochat/ergo/irc/webpush"
 )
@@ -1002,6 +1003,9 @@ func (client *Client) SetMetadata(key string, value string, limit int) (updated 
 	updated = !ok || value != existing
 	if updated {
 		client.metadata[key] = value
+		if key == notifyrules.MetadataKey {
+			client.refreshNotifyRules()
+		}
 	}
 	return updated, nil
 }
@@ -1018,6 +1022,7 @@ func (client *Client) UpdateMetadataFromPrereg(preregData map[string]string, lim
 
 	client.stateMutex.Lock()
 	defer client.stateMutex.Unlock()
+	defer client.refreshNotifyRules()
 
 	alwaysOn = client.registered && client.alwaysOn
 
@@ -1077,6 +1082,9 @@ func (client *Client) DeleteMetadata(key string) (updated bool) {
 	_, updated = client.metadata[key]
 	if updated {
 		delete(client.metadata, key)
+		if key == notifyrules.MetadataKey {
+			client.refreshNotifyRules()
+		}
 	}
 	return updated
 }
@@ -1093,8 +1101,24 @@ func (client *Client) ClearMetadata() (oldMap map[string]string) {
 
 	oldMap = client.metadata
 	client.metadata = nil
+	client.refreshNotifyRules()
 
 	return oldMap
+}
+
+// refreshNotifyRules must be called, with stateMutex held, whenever
+// notifyrules.MetadataKey may have changed. It runs even with
+// webpush.notify-rules off, so that a rehash enabling it finds every
+// client's rules current.
+func (client *Client) refreshNotifyRules() {
+	client.notifyRules = notifyrules.Parse(client.metadata[notifyrules.MetadataKey])
+}
+
+func (client *Client) NotifyRules() notifyrules.Rules {
+	client.stateMutex.RLock()
+	defer client.stateMutex.RUnlock()
+
+	return client.notifyRules
 }
 
 func (client *Client) CountMetadata() int {
