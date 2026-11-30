@@ -40,6 +40,7 @@ import (
 	"github.com/ergochat/ergo/irc/logger"
 	"github.com/ergochat/ergo/irc/modes"
 	"github.com/ergochat/ergo/irc/mysql"
+	"github.com/ergochat/ergo/irc/notifyrules"
 	"github.com/ergochat/ergo/irc/oauth2"
 	"github.com/ergochat/ergo/irc/passwd"
 	"github.com/ergochat/ergo/irc/postgresql"
@@ -780,7 +781,12 @@ type Config struct {
 		Subscriber       string
 		MaxSubscriptions int `yaml:"max-subscriptions"`
 		Expiration       custime.Duration
-		vapidKeys        *webpush.VAPIDKeys
+		NotifyRules      struct {
+			Enabled      bool
+			DefaultLevel string `yaml:"default-level"`
+			defaultLevel notifyrules.Level
+		} `yaml:"notify-rules"`
+		vapidKeys *webpush.VAPIDKeys
 	} `yaml:"webpush"`
 
 	Filename string
@@ -1070,6 +1076,26 @@ func (config *Config) processExtjwt() (err error) {
 		services[strings.ToLower(service)] = sConf
 	}
 	config.Extjwt.Services = services
+	return nil
+}
+
+func (config *Config) processNotifyRules() (err error) {
+	notifyRules := &config.WebPush.NotifyRules
+	if !notifyRules.Enabled {
+		return nil
+	}
+	// clients only trust the server with their rules if other users can't read them
+	if !config.Metadata.Enabled || !config.Metadata.IsPrivateKey(notifyrules.MetadataKey) {
+		return fmt.Errorf("webpush.notify-rules requires metadata to be enabled, with a private-key-prefixes entry covering %s", notifyrules.MetadataKey)
+	}
+	if notifyRules.DefaultLevel == "" {
+		notifyRules.defaultLevel = notifyrules.LevelMentions
+		return nil
+	}
+	notifyRules.defaultLevel, err = notifyrules.ParseLevelName(notifyRules.DefaultLevel)
+	if err != nil {
+		return fmt.Errorf("webpush.notify-rules.default-level: %w", err)
+	}
 	return nil
 }
 
@@ -1883,6 +1909,9 @@ func LoadConfig(filename string) (config *Config, err error) {
 		} else if config.WebPush.Expiration < custime.Duration(3*24*time.Hour) {
 			return nil, fmt.Errorf("webpush.expiration is too short (should be several days)")
 		}
+		if err := config.processNotifyRules(); err != nil {
+			return nil, err
+		}
 	} else {
 		config.Server.supportedCaps.Disable(caps.WebPush)
 		config.Server.supportedCaps.Disable(caps.SojuWebPush)
@@ -1998,6 +2027,9 @@ func (config *Config) generateISupport() (err error) {
 		// the cached reply later
 		if config.WebPush.vapidKeys != nil {
 			isupport.Add("VAPID", config.WebPush.vapidKeys.PublicKeyString())
+		}
+		if config.WebPush.NotifyRules.Enabled {
+			isupport.Add("weblounge.org/NOTIFY", notifyrules.Version+","+config.WebPush.NotifyRules.defaultLevel.Letter())
 		}
 	}
 	isupport.Add("WHOX", "")

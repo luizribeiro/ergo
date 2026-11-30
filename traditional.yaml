@@ -1184,6 +1184,16 @@ webpush:
     # by the client reconnecting to IRC. we also detect whether the client is no longer
     # successfully receiving push messages.
     expiration: 14d
+    # follow each user's own notification rules, which weblounge.org clients
+    # store in the `weblounge.org/notify` metadata key, instead of pushing only
+    # direct messages and mentions of the account. this requires metadata, with a
+    # private-key-prefixes entry covering that key, and advertises the ISUPPORT
+    # token `weblounge.org/NOTIFY` so that clients know their rules apply here:
+    notify-rules:
+        enabled: false
+        # what users who haven't chosen otherwise are notified about:
+        # every (message), mentions (and direct messages), or nothing
+        default-level: mentions
 
 # HTTP API. we strongly recommend leaving this disabled unless you have a specific
 # need for it.
