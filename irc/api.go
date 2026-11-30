@@ -38,6 +38,7 @@ func newAPIHandler(server *Server) http.Handler {
 	// /v1/ns: nickserv functionality
 	api.mux.HandleFunc("POST /v1/ns/info", api.handleAccountDetails)
 	api.mux.HandleFunc("POST /v1/ns/list", api.handleAccountList)
+	api.mux.HandleFunc("POST /v1/ns/erase", api.handleNsErase)
 	api.mux.HandleFunc("POST /v1/ns/passwd", api.handleNsPasswd)
 	api.mux.HandleFunc("POST /v1/ns/saregister", api.handleSaregister)
 	api.mux.HandleFunc("POST /v1/ns/saget", api.handleNsSaget)
@@ -220,6 +221,46 @@ func (a *ergoAPI) handleSaregister(w http.ResponseWriter, r *http.Request) {
 		default:
 			response.ErrorCode = "UNKNOWN_ERROR"
 		}
+	}
+
+	a.writeJSONResponse(response, w, r)
+}
+
+type apiNsEraseRequest struct {
+	AccountName string `json:"accountName"`
+}
+
+func (a *ergoAPI) handleNsErase(w http.ResponseWriter, r *http.Request) {
+	var request apiNsEraseRequest
+	if err := a.decodeJSONRequest(&request, w, r); err != nil {
+		return
+	}
+
+	var response apiGenericResponse
+	if request.AccountName == "" {
+		response.ErrorCode = "INVALID_REQUEST"
+		a.writeJSONResponse(response, w, r)
+		return
+	}
+	accountName := a.server.accounts.AccountToAccountName(request.AccountName)
+	if accountName == "" {
+		response.ErrorCode = "ACCOUNT_DOES_NOT_EXIST"
+		a.writeJSONResponse(response, w, r)
+		return
+	}
+
+	err := a.server.accounts.Unregister(accountName, true)
+	switch err {
+	case nil:
+		response.Success = true
+		a.server.logger.Info("api", "erased account", accountName)
+		a.server.snomasks.Send(sno.LocalAccounts, fmt.Sprintf("API erased account %s", accountName))
+	case errAccountDoesNotExist:
+		response.ErrorCode = "ACCOUNT_DOES_NOT_EXIST"
+	default:
+		a.server.logger.Error("api", "could not erase account:", err.Error())
+		response.ErrorCode = "UNKNOWN_ERROR"
+		response.Error = err.Error()
 	}
 
 	a.writeJSONResponse(response, w, r)
