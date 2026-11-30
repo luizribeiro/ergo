@@ -2073,6 +2073,16 @@ func (client *Client) dispatchPushMessage(msg pushMessage) {
 	}
 }
 
+// Without notify-rules, every direct message is pushed, and a channel line
+// only when it mentions the client's account, as in stock Ergo.
+func (client *Client) wantsPush(config *Config, conversation notifyrules.Conversation, mentionsSelf bool) bool {
+	if !config.WebPush.NotifyRules.Enabled {
+		return conversation.IsDirect || mentionsSelf
+	}
+	line := notifyrules.LineFacts{MentionsSelf: mentionsSelf}
+	return notifyrules.Decide(client.NotifyRules(), config.WebPush.NotifyRules.defaultLevel, conversation, line) != notifyrules.Silent
+}
+
 func (client *Client) pushWorker() {
 	defer client.server.HandlePanic(nil)
 	defer client.pushQueue.workerLock.Unlock()

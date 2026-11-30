@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergochat/ergo/irc/history"
 	"github.com/ergochat/ergo/irc/notifyrules"
+	"github.com/ergochat/ergo/irc/utils"
+	"github.com/ergochat/ergo/irc/webpush"
 )
 
 const notifyISupportToken = "weblounge.org/NOTIFY"
@@ -180,5 +183,142 @@ func TestNotifyRulesAlwaysOnRestore(t *testing.T) {
 	rules := dora.NotifyRules()
 	if rules.Level != notifyrules.LevelNothing || !rules.Conversations["#den"].Muted {
 		t.Errorf("restored rules %#v, expected those of %#v", rules, stored[notifyrules.MetadataKey])
+	}
+}
+
+type notifyRulesTestNetwork struct {
+	*metadataTestNetwork
+	sender, alice *Client
+}
+
+// newNotifyRulesTestNetwork has Bender and alice in #test, with alice's
+// pushes queued for pushesToAlice to collect instead of being sent
+func newNotifyRulesTestNetwork(t *testing.T, enabled bool, defaultLevel notifyrules.Level) *notifyRulesTestNetwork {
+	n := newMetadataTestNetwork(t)
+	config := n.server.Config()
+	config.WebPush.Enabled = true
+	config.WebPush.NotifyRules.Enabled = enabled
+	config.WebPush.NotifyRules.defaultLevel = defaultLevel
+	sender := n.addClient(t, "Bender", "bender")
+	alice := n.addClient(t, "alice", "alice")
+	alice.pushSubscriptionsExist.Store(1)
+	alice.pushQueue.workerLock.Lock()
+	return &notifyRulesTestNetwork{metadataTestNetwork: n, sender: sender, alice: alice}
+}
+
+func (n *notifyRulesTestNetwork) setAliceRules(t *testing.T, value string) {
+	if _, err := n.alice.SetMetadata(notifyrules.MetadataKey, value, 10); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (n *notifyRulesTestNetwork) pushesToAlice(t *testing.T, text string) int {
+	n.channel.dispatchWebPush(n.sender, "PRIVMSG", "Bender!u@example.com", "bender", "#test", utils.MakeMessage(text))
+	return n.drainAlicePushes(t, "#test")
+}
+
+func (n *notifyRulesTestNetwork) drainAlicePushes(t *testing.T, cftarget string) (pushes int) {
+	for {
+		select {
+		case msg := <-n.alice.pushQueue.queue:
+			if msg.urgency != webpush.UrgencyHigh || msg.cftarget != cftarget {
+				t.Errorf("unexpected push %#v", msg)
+			}
+			pushes++
+		default:
+			return
+		}
+	}
+}
+
+func TestNotifyRulesChannelPush(t *testing.T) {
+	const chatter, mention = "anyone around?", "alice: are you around?"
+	for _, c := range []struct {
+		name                         string
+		enabled                      bool
+		defaultLevel                 notifyrules.Level
+		rules                        string
+		chatterPushes, mentionPushes int
+	}{
+		{"stock", false, notifyrules.LevelUnset, "", 0, 1},
+		{"stock ignores the rules", false, notifyrules.LevelUnset, "1 l=n q=#test", 0, 1},
+		{"no key, default every", true, notifyrules.LevelEvery, "", 1, 1},
+		{"no key, default mentions", true, notifyrules.LevelMentions, "", 0, 1},
+		{"muted", true, notifyrules.LevelEvery, "1 q=#test", 0, 1},
+		{"nothing", true, notifyrules.LevelEvery, "1 l=n", 0, 0},
+		{"nothing but #test on every", true, notifyrules.LevelEvery, "1 l=n a=#test", 1, 1},
+		{"unreadable version", true, notifyrules.LevelEvery, "2 l=n", 1, 1},
+	} {
+		n := newNotifyRulesTestNetwork(t, c.enabled, c.defaultLevel)
+		if c.rules != "" {
+			n.setAliceRules(t, c.rules)
+		}
+		if got := n.pushesToAlice(t, chatter); got != c.chatterPushes {
+			t.Errorf("%s: chatter pushed %d times, expected %d", c.name, got, c.chatterPushes)
+		}
+		if got := n.pushesToAlice(t, mention); got != c.mentionPushes {
+			t.Errorf("%s: mention pushed %d times, expected %d", c.name, got, c.mentionPushes)
+		}
+	}
+}
+
+func TestNotifyRulesDirectMessagePush(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		enabled      bool
+		defaultLevel notifyrules.Level
+		rules        string
+		expected     int
+	}{
+		{"stock", false, notifyrules.LevelUnset, "", 1},
+		{"stock ignores the rules", false, notifyrules.LevelUnset, "1 l=n q=bender", 1},
+		{"no key, default every", true, notifyrules.LevelEvery, "", 1},
+		{"no key, default mentions", true, notifyrules.LevelMentions, "", 1},
+		{"no key, default nothing", true, notifyrules.LevelNothing, "", 0},
+		{"muted", true, notifyrules.LevelEvery, "1 q=bender", 0},
+		{"someone else muted", true, notifyrules.LevelEvery, "1 q=nell", 1},
+		{"nothing", true, notifyrules.LevelEvery, "1 l=n", 0},
+		{"a DM level is ignored", true, notifyrules.LevelEvery, "1 l=n a=bender", 0},
+	} {
+		n := newNotifyRulesTestNetwork(t, c.enabled, c.defaultLevel)
+		n.server.Config().History.Enabled = true
+		if c.rules != "" {
+			n.setAliceRules(t, c.rules)
+		}
+		rb := NewResponseBuffer(n.addSession(t, n.sender))
+		dispatchMessageToTarget(n.sender, nil, history.Privmsg, "PRIVMSG", "alice", utils.MakeMessage("hi alice"), rb)
+		if got := n.drainAlicePushes(t, "bender"); got != c.expected {
+			t.Errorf("%s: pushed %d times, expected %d", c.name, got, c.expected)
+		}
+	}
+}
+
+// rehash stands in for a rehash, which replaces the server's config
+func (n *notifyRulesTestNetwork) rehash(enabled bool, defaultLevel notifyrules.Level) {
+	config := *n.server.Config()
+	config.WebPush.NotifyRules.Enabled = enabled
+	config.WebPush.NotifyRules.defaultLevel = defaultLevel
+	n.server.config.Store(&config)
+}
+
+func TestNotifyRulesRehashPush(t *testing.T) {
+	const chatter = "anyone around?"
+	n := newNotifyRulesTestNetwork(t, false, notifyrules.LevelUnset)
+	n.setAliceRules(t, "1 a=#test")
+	if got := n.pushesToAlice(t, chatter); got != 0 {
+		t.Errorf("disabled: chatter pushed %d times", got)
+	}
+	n.rehash(true, notifyrules.LevelMentions)
+	if got := n.pushesToAlice(t, chatter); got != 1 {
+		t.Errorf("enabled by rehash: chatter pushed %d times, expected once by rules set before", got)
+	}
+	n.alice.DeleteMetadata(notifyrules.MetadataKey)
+	n.rehash(true, notifyrules.LevelEvery)
+	if got := n.pushesToAlice(t, chatter); got != 1 {
+		t.Errorf("default-level every: chatter pushed %d times, expected once", got)
+	}
+	n.rehash(true, notifyrules.LevelNothing)
+	if got := n.pushesToAlice(t, chatter); got != 0 {
+		t.Errorf("default-level nothing: chatter pushed %d times", got)
 	}
 }

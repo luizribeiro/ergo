@@ -32,6 +32,7 @@ import (
 	"github.com/ergochat/ergo/irc/history"
 	"github.com/ergochat/ergo/irc/jwt"
 	"github.com/ergochat/ergo/irc/modes"
+	"github.com/ergochat/ergo/irc/notifyrules"
 	"github.com/ergochat/ergo/irc/oauth2"
 	"github.com/ergochat/ergo/irc/sno"
 	"github.com/ergochat/ergo/irc/utils"
@@ -2611,7 +2612,8 @@ func dispatchMessageToTarget(client *Client, tags map[string]string, histType hi
 		}
 		client.addHistoryItem(user, item, &details, &tDetails, config)
 
-		if config.WebPush.Enabled && histType != history.Tagmsg && user.hasPushSubscriptions() && client != user {
+		if config.WebPush.Enabled && histType != history.Tagmsg && user.hasPushSubscriptions() && client != user &&
+			user.wantsPush(config, notifyrules.DirectMessage(details.nickCasefolded), false) {
 			pushMsgBytes, err := webpush.MakePushMessage(command, nickMaskString, accountName, tnick, message)
 			if err == nil {
 				user.dispatchPushMessage(pushMessage{

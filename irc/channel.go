@@ -21,6 +21,7 @@ import (
 	"github.com/ergochat/ergo/irc/datastore"
 	"github.com/ergochat/ergo/irc/history"
 	"github.com/ergochat/ergo/irc/modes"
+	"github.com/ergochat/ergo/irc/notifyrules"
 	"github.com/ergochat/ergo/irc/utils"
 	"github.com/ergochat/ergo/irc/webpush"
 )
@@ -1443,6 +1444,8 @@ func (channel *Channel) dispatchWebPush(client *Client, command, nuh, accountNam
 		return
 	}
 	messageText := strings.ToLower(msg.CombinedValue())
+	config := channel.server.Config()
+	conversation := notifyrules.Channel(channel.NameCasefolded())
 
 	for _, member := range channel.Members() {
 		if member == client {
@@ -1456,7 +1459,7 @@ func (channel *Channel) dispatchWebPush(client *Client, command, nuh, accountNam
 		if account == "" {
 			continue
 		}
-		if !webpush.IsHighlight(messageText, account) {
+		if !member.wantsPush(config, conversation, webpush.IsHighlight(messageText, account)) {
 			continue
 		}
 		member.dispatchPushMessage(pushMessage{
