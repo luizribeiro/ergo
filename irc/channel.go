@@ -1451,12 +1451,12 @@ func (channel *Channel) dispatchWebPush(client *Client, command, nuh, accountNam
 		if !member.hasPushSubscriptions() {
 			continue
 		}
-		// this is the casefolded account name for comparison to the casefolded message text:
-		account := member.Account()
+		// these are casefolded for comparison to the casefolded message text:
+		nick, account := member.NickCasefolded(), member.Account()
 		if account == "" {
 			continue
 		}
-		if !webpush.IsHighlight(messageText, account) {
+		if !webpush.IsHighlightForClient(messageText, nick, account) {
 			continue
 		}
 		member.dispatchPushMessage(pushMessage{

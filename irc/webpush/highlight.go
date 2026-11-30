@@ -58,3 +58,9 @@ func IsHighlight(text, nick string) bool {
 		text = text[i+len(nick):]
 	}
 }
+
+// IsHighlightForClient reports whether text mentions a client by its
+// nickname or its account name; all three arguments must be casefolded.
+func IsHighlightForClient(text, nick, account string) bool {
+	return IsHighlight(text, account) || (nick != account && IsHighlight(text, nick))
+}
