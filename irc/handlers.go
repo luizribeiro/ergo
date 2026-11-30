@@ -3386,7 +3386,8 @@ func metadataRegisteredHandler(client *Client, config *Config, subcommand string
 				return
 			}
 			// echo the value to the client whether or not there was a real update
-			rb.Add(nil, server.name, RPL_KEYVALUE, client.Nick(), target, key, "*", value)
+			visibility, _ := metadataKeyVisibility(client, targetObj, key)
+			rb.Add(nil, server.name, RPL_KEYVALUE, client.Nick(), target, key, visibility, value)
 			if updated {
 				notifySubscribers(server, rb.session, targetObj, target, key, value, true)
 			}
@@ -3404,7 +3405,7 @@ func metadataRegisteredHandler(client *Client, config *Config, subcommand string
 			return
 		}
 
-		values := targetObj.ClearMetadata()
+		values := clearMetadata(client, targetObj)
 
 		playMetadataClear(rb, client.Nick(), target, values)
 
@@ -3423,13 +3424,18 @@ func metadataRegisteredHandler(client *Client, config *Config, subcommand string
 				continue
 			}
 
+			visibility, visible := metadataKeyVisibility(client, targetObj, key)
+			if !visible {
+				noKeyPerms(key)
+				continue
+			}
+
 			val, ok := targetObj.GetMetadata(key)
 			if !ok {
 				rb.Add(nil, server.name, RPL_KEYNOTSET, client.Nick(), target, key, client.t("Key is not set"))
 				continue
 			}
 
-			visibility := "*"
 			rb.Add(nil, server.name, RPL_KEYVALUE, client.Nick(), target, key, visibility, val)
 		}
 
@@ -3439,7 +3445,7 @@ func metadataRegisteredHandler(client *Client, config *Config, subcommand string
 			return
 		}
 
-		playMetadataList(rb, client.Nick(), target, targetObj.ListMetadata())
+		playMetadataList(rb, client.Nick(), targetObj, target, targetObj.ListMetadata())
 
 	case "sync":
 		if syncAll {
@@ -3496,18 +3502,19 @@ func metadataUnregisteredHandler(client *Client, config *Config, subcommand stri
 				return
 			}
 			rb.session.metadataPreregVals[key] = value
-			rb.Add(nil, server.name, RPL_KEYVALUE, "*", "*", key, "*", value)
+			visibility, _ := metadataKeyVisibility(client, client, key)
+			rb.Add(nil, server.name, RPL_KEYVALUE, "*", "*", key, visibility, value)
 		} else {
 			// unset
 			delete(rb.session.metadataPreregVals, key)
 			rb.Add(nil, server.name, RPL_KEYNOTSET, "*", "*", key, client.t("Key deleted"))
 		}
 	case "list":
-		playMetadataList(rb, "*", "*", rb.session.metadataPreregVals)
+		playMetadataList(rb, "*", client, "*", rb.session.metadataPreregVals)
 	case "clear":
 		oldMetadata := rb.session.metadataPreregVals
 		rb.session.metadataPreregVals = nil
-		playMetadataList(rb, "*", "*", oldMetadata)
+		playMetadataList(rb, "*", client, "*", oldMetadata)
 	case "sync":
 		rb.Add(nil, server.name, RPL_METADATASYNCLATER, "*", utils.SafeErrorParam(params[1]), "60", "Try again later") // lol
 	}

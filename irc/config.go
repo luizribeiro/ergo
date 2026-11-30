@@ -563,6 +563,26 @@ type TorListenersConfig struct {
 	MaxConnectionsPerDuration int           `yaml:"max-connections-per-duration"`
 }
 
+type MetadataConfig struct {
+	Enabled                  bool
+	OperatorOnlyModification bool           `yaml:"operator-only-modification"`
+	PrivateKeyPrefixes       []string       `yaml:"private-key-prefixes"`
+	MaxSubs                  int            `yaml:"max-subs"`
+	MaxKeys                  int            `yaml:"max-keys"`
+	MaxValueBytes            int            `yaml:"max-value-length"`
+	ClientThrottle           ThrottleConfig `yaml:"client-throttle"`
+}
+
+// IsPrivateKey returns whether a user's metadata key is visible only to that user
+func (conf *MetadataConfig) IsPrivateKey(key string) bool {
+	for _, prefix := range conf.PrivateKeyPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // Config defines the overall configuration.
 type Config struct {
 	AllowEnvironmentOverrides bool `yaml:"allow-environment-overrides"`
@@ -751,14 +771,7 @@ type Config struct {
 		} `yaml:"tagmsg-storage"`
 	}
 
-	Metadata struct {
-		Enabled                  bool
-		OperatorOnlyModification bool           `yaml:"operator-only-modification"`
-		MaxSubs                  int            `yaml:"max-subs"`
-		MaxKeys                  int            `yaml:"max-keys"`
-		MaxValueBytes            int            `yaml:"max-value-length"`
-		ClientThrottle           ThrottleConfig `yaml:"client-throttle"`
-	}
+	Metadata MetadataConfig
 
 	WebPush struct {
 		Enabled          bool
@@ -1831,6 +1844,11 @@ func LoadConfig(filename string) (config *Config, err error) {
 		}
 		config.Server.capValues[caps.Metadata] = strings.Join(metadataValues, ",")
 		config.Server.capValues[caps.MetadataDraft2] = strings.Join(metadataValues, ",")
+	}
+	for _, prefix := range config.Metadata.PrivateKeyPrefixes {
+		if metadataKeyIsEvil(prefix) {
+			return nil, fmt.Errorf("Invalid metadata private-key-prefixes entry: %#v", prefix)
+		}
 	}
 
 	err = config.processExtjwt()

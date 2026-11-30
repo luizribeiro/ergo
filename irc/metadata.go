@@ -14,6 +14,10 @@ import (
 const (
 	// metadata key + value need to be relayable on a single IRC RPL_KEYVALUE line
 	maxCombinedMetadataLenBytes = 350
+
+	metadataVisibilityPublic = "*"
+	// visibility of user metadata keys that match `metadata.private-key-prefixes`
+	metadataVisibilityPrivate = "private"
 )
 
 var (
@@ -48,18 +52,22 @@ func notifySubscribers(server *Server, session *Session, targetObj MetadataHaver
 		return // impossible
 	}
 
-	broadcastMetadataUpdate(server, recipientSessions, session, targetName, key, value, set)
+	broadcastMetadataUpdate(server, recipientSessions, session, targetObj, targetName, key, value, set)
 }
 
-func broadcastMetadataUpdate(server *Server, sessions iter.Seq[*Session], originator *Session, target, key, value string, set bool) {
+func broadcastMetadataUpdate(server *Server, sessions iter.Seq[*Session], originator *Session, targetObj MetadataHaver, target, key, value string, set bool) {
 	for s := range sessions {
 		// don't notify the session that made the change
 		if s == originator || !s.isSubscribedTo(key) {
 			continue
 		}
+		visibility, visible := metadataKeyVisibility(s.client, targetObj, key)
+		if !visible {
+			continue
+		}
 
 		if set {
-			s.Send(nil, server.name, RPL_KEYVALUE, "*", target, key, "*", value)
+			s.Send(nil, server.name, RPL_KEYVALUE, "*", target, key, visibility, value)
 		} else {
 			s.Send(nil, server.name, RPL_KEYNOTSET, "*", target, key, s.client.t("Key deleted"))
 		}
@@ -70,14 +78,7 @@ func syncClientMetadata(server *Server, rb *ResponseBuffer, target *Client) {
 	batchId := rb.StartNestedBatch(nil, "metadata", target.Nick())
 	defer rb.EndNestedBatch(batchId)
 
-	subs := rb.session.MetadataSubscriptions()
-	values := target.ListMetadata()
-	for k, v := range values {
-		if subs.Has(k) {
-			visibility := "*"
-			rb.Add(nil, server.name, RPL_KEYVALUE, "*", target.Nick(), k, visibility, v)
-		}
-	}
+	playMetadataValues(rb, "*", target, target.Nick(), target.ListSubscribedMetadata(rb.session.MetadataSubscriptions()))
 }
 
 func syncChannelMetadata(server *Server, rb *ResponseBuffer, channel *Channel) {
@@ -85,24 +86,11 @@ func syncChannelMetadata(server *Server, rb *ResponseBuffer, channel *Channel) {
 	defer rb.EndNestedBatch(batchId)
 
 	subs := rb.session.MetadataSubscriptions()
-	chname := channel.Name()
 
-	values := channel.ListMetadata()
-	for k, v := range values {
-		if subs.Has(k) {
-			visibility := "*"
-			rb.Add(nil, server.name, RPL_KEYVALUE, "*", chname, k, visibility, v)
-		}
-	}
+	playMetadataValues(rb, "*", channel, channel.Name(), channel.ListSubscribedMetadata(subs))
 
 	for _, client := range channel.Members() {
-		values := client.ListMetadata()
-		for k, v := range values {
-			if subs.Has(k) {
-				visibility := "*"
-				rb.Add(nil, server.name, RPL_KEYVALUE, "*", client.Nick(), k, visibility, v)
-			}
-		}
+		playMetadataValues(rb, "*", client, client.Nick(), client.ListSubscribedMetadata(subs))
 	}
 }
 
@@ -122,14 +110,8 @@ func syncAllMetadata(server *Server, rb *ResponseBuffer) {
 	// include the client even if they have no channels
 	friendsWithMetadata[client] = client.ListSubscribedMetadata(subs)
 
-	visibility := "*"
-
 	for _, channel := range client.Channels() {
-		chname := channel.Name()
-		values := channel.ListSubscribedMetadata(subs)
-		for k, v := range values {
-			rb.Add(nil, server.name, RPL_KEYVALUE, "*", chname, k, visibility, v)
-		}
+		playMetadataValues(rb, "*", channel, channel.Name(), channel.ListSubscribedMetadata(subs))
 
 		for _, member := range channel.Members() {
 			if _, ok := friendsWithMetadata[member]; !ok {
@@ -147,24 +129,25 @@ func syncAllMetadata(server *Server, rb *ResponseBuffer) {
 	}
 
 	for friend, friendMetadata := range friendsWithMetadata {
-		if friendMetadata == nil {
-			continue
-		}
-		nick := friend.Nick()
-		for k, v := range friendMetadata {
-			rb.Add(nil, server.name, RPL_KEYVALUE, "*", nick, k, visibility, v)
+		playMetadataValues(rb, "*", friend, friend.Nick(), friendMetadata)
+	}
+}
+
+// playMetadataValues sends the subset of `values` (the metadata of `targetObj`)
+// that the recipient is allowed to see
+func playMetadataValues(rb *ResponseBuffer, nick string, targetObj MetadataHaver, target string, values map[string]string) {
+	for key, val := range values {
+		if visibility, visible := metadataKeyVisibility(rb.session.client, targetObj, key); visible {
+			rb.Add(nil, rb.session.client.server.name, RPL_KEYVALUE, nick, target, key, visibility, val)
 		}
 	}
 }
 
-func playMetadataList(rb *ResponseBuffer, nick, target string, values map[string]string) {
+func playMetadataList(rb *ResponseBuffer, nick string, targetObj MetadataHaver, target string, values map[string]string) {
 	batchId := rb.StartNestedBatch(nil, "metadata", target)
 	defer rb.EndNestedBatch(batchId)
 
-	for key, val := range values {
-		visibility := "*"
-		rb.Add(nil, rb.session.client.server.name, RPL_KEYVALUE, nick, target, key, visibility, val)
-	}
+	playMetadataValues(rb, nick, targetObj, target, values)
 }
 
 func playMetadataClear(rb *ResponseBuffer, nick, target string, values map[string]string) {
@@ -173,16 +156,6 @@ func playMetadataClear(rb *ResponseBuffer, nick, target string, values map[strin
 
 	for key := range values {
 		rb.Add(nil, rb.session.client.server.name, RPL_KEYNOTSET, nick, target, key, rb.session.client.t("Metadata value cleared"))
-	}
-}
-
-func playMetadataVerbBatch(rb *ResponseBuffer, target string, values map[string]string) {
-	batchId := rb.StartNestedBatch(nil, "metadata", target)
-	defer rb.EndNestedBatch(batchId)
-
-	for key, val := range values {
-		visibility := "*"
-		rb.Add(nil, rb.session.client.server.name, RPL_KEYVALUE, "*", target, key, visibility, val)
 	}
 }
 
@@ -213,8 +186,26 @@ func metadataValueIsEvil(config *Config, key, value string) (failMsg string) {
 }
 
 func metadataCanIEditThisKey(client *Client, targetObj MetadataHaver, key string) bool {
-	// no key-specific logic as yet
+	if _, visible := metadataKeyVisibility(client, targetObj, key); !visible {
+		return false
+	}
 	return metadataCanIEditThisTarget(client, targetObj)
+}
+
+// clearMetadata clears the metadata of `targetObj` that `client` may edit,
+// returning the cleared values
+func clearMetadata(client *Client, targetObj MetadataHaver) map[string]string {
+	target, ok := targetObj.(*Client)
+	if !ok || client == target {
+		return targetObj.ClearMetadata()
+	}
+	cleared := make(map[string]string)
+	for key, value := range target.ListMetadata() {
+		if metadataCanIEditThisKey(client, target, key) && target.DeleteMetadata(key) {
+			cleared[key] = value
+		}
+	}
+	return cleared
 }
 
 func metadataCanIEditThisTarget(client *Client, targetObj MetadataHaver) bool {
@@ -226,6 +217,15 @@ func metadataCanIEditThisTarget(client *Client, targetObj MetadataHaver) bool {
 	default:
 		return false // impossible
 	}
+}
+
+// metadataKeyVisibility returns the visibility token for `key` on `targetObj`
+// and whether `client` is allowed to see that key at all
+func metadataKeyVisibility(client *Client, targetObj MetadataHaver, key string) (visibility string, visible bool) {
+	if target, ok := targetObj.(*Client); ok && client.server.Config().Metadata.IsPrivateKey(key) {
+		return metadataVisibilityPrivate, client == target
+	}
+	return metadataVisibilityPublic, true
 }
 
 func metadataCanISeeThisTarget(client *Client, targetObj MetadataHaver) bool {

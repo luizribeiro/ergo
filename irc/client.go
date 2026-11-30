@@ -853,7 +853,7 @@ func (client *Client) applyPreregMetadata(session *Session) {
 
 	target := client.Nick()
 	for k, v := range updates {
-		broadcastMetadataUpdate(client.server, maps.Keys(friends), session, target, k, v, true)
+		broadcastMetadataUpdate(client.server, maps.Keys(friends), session, client, target, k, v, true)
 	}
 }
 

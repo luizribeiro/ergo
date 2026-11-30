@@ -528,7 +528,7 @@ func (server *Server) playRegistrationBurst(session *Session) {
 		rb.Add(nil, d.nickMask, "SETNAME", d.realname)
 	}
 	if session.capabilities.Has(caps.Metadata) {
-		playMetadataVerbBatch(rb, d.nick, c.ListMetadata())
+		playMetadataList(rb, "*", c, d.nick, c.ListMetadata())
 	}
 	if d.account != "" && session.capabilities.Has(caps.Persistence) {
 		reportPersistenceStatus(c, rb, false)
@@ -680,7 +680,9 @@ func (client *Client) getWhoisOf(target *Client, hasPrivs bool, rb *ResponseBuff
 	}
 	if rb.session.capabilities.Has(caps.Metadata) {
 		for key, value := range target.ListMetadata() {
-			rb.Add(nil, client.server.name, RPL_WHOISKEYVALUE, cnick, tnick, key, "*", value)
+			if visibility, visible := metadataKeyVisibility(client, target, key); visible {
+				rb.Add(nil, client.server.name, RPL_WHOISKEYVALUE, cnick, tnick, key, visibility, value)
+			}
 		}
 	}
 }

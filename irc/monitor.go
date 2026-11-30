@@ -72,7 +72,9 @@ func (manager *MonitorManager) AlertAbout(nick, cfnick string, online bool, clie
 			batchID := rb.StartNestedBatch(nil, "metadata", nick)
 			for key := range subs {
 				if val, ok := metadata[key]; ok {
-					rb.Add(nil, client.server.name, RPL_KEYVALUE, "*", nick, key, "*", val)
+					if visibility, visible := metadataKeyVisibility(session.client, client, key); visible {
+						rb.Add(nil, client.server.name, RPL_KEYVALUE, "*", nick, key, visibility, val)
+					}
 				}
 			}
 			rb.EndNestedBatch(batchID)

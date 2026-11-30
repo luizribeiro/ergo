@@ -1177,6 +1177,12 @@ metadata:
     enabled: true
     # if this is true, only server operators with the `metadata` capability can edit metadata:
     operator-only-modification: false
+    # user metadata keys starting with any of these prefixes (compared as plain
+    # strings) can only be read or changed by the user who owns them, not even
+    # by operators, e.g., for client settings that should sync across a user's
+    # devices. this does not apply to channel metadata:
+    #private-key-prefixes:
+    #    - "example.com/settings"
     # how many keys can a client subscribe to?
     max-subs: 100
     # how many keys can be stored per entity?
