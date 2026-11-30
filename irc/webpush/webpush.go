@@ -109,9 +109,10 @@ func MakePushMessage(command, nuh, accountName, target string, msg utils.SplitMe
 }
 
 // MakePushLine serializes an arbitrary IRC message as a web push message;
-// we assume tags were already filtered.
+// we assume tags were already filtered. Overlong messages are truncated
+// (respecting UTF8 boundaries) to fit in 512 bytes.
 func MakePushLine(pushMessage ircmsg.Message) ([]byte, error) {
-	if line, err := pushMessage.LineBytesStrict(false, 512); err == nil {
+	if line, err := pushMessage.LineBytesStrict(false, 512); err == nil || err == ircmsg.ErrorBodyTooLong {
 		// strip final \r\n
 		return line[:len(line)-2], nil
 	} else {
