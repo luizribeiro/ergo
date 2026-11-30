@@ -528,9 +528,19 @@ func (server *Server) AddAlwaysOnClient(account ClientAccount, channelToStatus m
 	}
 	client.rebuildPushSubscriptionCache()
 
-	if len(metadata) != 0 {
-		client.metadata = metadata
+	client.restoreMetadata(metadata)
+}
+
+// restoreMetadata sets an always-on client's stored metadata. The client is
+// registered and in its channels by then, so this takes the lock like any
+// other metadata write.
+func (client *Client) restoreMetadata(metadata map[string]string) {
+	if len(metadata) == 0 {
+		return
 	}
+	client.stateMutex.Lock()
+	defer client.stateMutex.Unlock()
+	client.metadata = metadata
 }
 
 func (client *Client) resizeHistory(config *Config) {
