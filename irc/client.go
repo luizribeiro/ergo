@@ -51,6 +51,8 @@ const (
 	// should be long enough to handle multiple notifications in rapid succession,
 	// short enough that it doesn't waste a lot of RAM per client
 	pushQueueLengthPerClient = 16
+	// log a client's dropped pushes at most this often
+	pushDropLogInterval = time.Minute
 )
 
 var (
@@ -2036,6 +2038,9 @@ type pushQueue struct {
 	queue      chan pushMessage
 	once       sync.Once
 	dropped    atomic.Uint64
+
+	dropLogLock     sync.Mutex
+	dropLogThrottle connection_limits.GenericThrottle
 }
 
 func (c *Client) ensurePushInitialized() {
@@ -2045,6 +2050,18 @@ func (c *Client) ensurePushInitialized() {
 func (c *Client) initializePush() {
 	// allocate the queue
 	c.pushQueue.queue = make(chan pushMessage, pushQueueLengthPerClient)
+	c.pushQueue.dropLogThrottle = connection_limits.GenericThrottle{
+		Duration: pushDropLogInterval,
+		Limit:    1,
+	}
+}
+
+func (q *pushQueue) recordDrop() (total uint64, shouldLog bool) {
+	total = q.dropped.Add(1)
+	q.dropLogLock.Lock()
+	defer q.dropLogLock.Unlock()
+	throttled, _ := q.dropLogThrottle.Touch()
+	return total, !throttled
 }
 
 func (client *Client) dispatchPushMessage(msg pushMessage) {
@@ -2056,7 +2073,9 @@ func (client *Client) dispatchPushMessage(msg pushMessage) {
 			go client.pushWorker()
 		}
 	default:
-		client.pushQueue.dropped.Add(1)
+		if total, shouldLog := client.pushQueue.recordDrop(); shouldLog {
+			client.server.logger.Warning("webpush", "push queue full, dropped push for account", client.AccountName(), fmt.Sprintf("%d dropped in total", total))
+		}
 	}
 }
 
