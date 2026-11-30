@@ -577,6 +577,13 @@ accounts:
         # (make sure any changes you make here are RFC-compliant)
         valid-regexp: '^[0-9A-Za-z.\-_/]+$'
 
+    # service commands to disable, by service (nickserv, chanserv, hostserv, histserv);
+    # disabling a command also disables its aliases. this is useful when accounts
+    # are managed by some other means, e.g., a web application using the HTTP API
+    #disabled-service-commands:
+    #    nickserv: [unregister, passwd]
+    #    hostserv: ["on", "off"]
+
     # modes that are set by default when a user connects
     # if unset, no user modes will be set by default
     # +i is invisible (a user's channels are hidden from whois replies)

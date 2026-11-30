@@ -46,6 +46,36 @@ type serviceCommand struct {
 	unsplitFinalParam bool // split into at most maxParams, with last param containing unsplit text
 }
 
+// is this command enabled, both by its own condition and by
+// accounts.disabled-service-commands?
+func (cmd *serviceCommand) isEnabled(config *Config) bool {
+	return (cmd.enabled == nil || cmd.enabled(config)) && !config.Accounts.disabledServiceCommands[cmd]
+}
+
+// resolves accounts.disabled-service-commands to the commands it names,
+// so that disabling a command also disables its aliases
+func resolveDisabledServiceCommands(disabled map[string][]string) (map[*serviceCommand]bool, error) {
+	result := make(map[*serviceCommand]bool)
+	for serviceName, commandNames := range disabled {
+		service, ok := ErgoServices[strings.ToLower(serviceName)]
+		if !ok {
+			return nil, fmt.Errorf("disabled-service-commands: unknown service %s", serviceName)
+		}
+		for _, commandName := range commandNames {
+			commandName = strings.ToLower(commandName)
+			if commandName == "help" {
+				return nil, fmt.Errorf("disabled-service-commands: %s HELP can't be disabled", service.Name)
+			}
+			cmd := lookupServiceCommand(service.Commands, commandName)
+			if cmd == nil {
+				return nil, fmt.Errorf("disabled-service-commands: unknown command %s %s", service.Name, commandName)
+			}
+			result[cmd] = true
+		}
+	}
+	return result, nil
+}
+
 // looks up a command in the table of command definitions for a service, resolving aliases
 func lookupServiceCommand(commands map[string]*serviceCommand, command string) *serviceCommand {
 	maxDepth := 1
@@ -208,7 +238,7 @@ func serviceRunCommand(service *ircService, server *Server, client *Client, cmd 
 		return
 	}
 
-	if cmd.enabled != nil && !cmd.enabled(server.Config()) {
+	if !cmd.isEnabled(server.Config()) {
 		sendNotice(client.t("This command has been disabled by the server administrators"))
 		return
 	}
@@ -260,7 +290,7 @@ func serviceHelpHandler(service *ircService, server *Server, client *Client, par
 			if commandInfo.aliasOf != "" || commandInfo.hidden {
 				continue // don't show help lines for aliases
 			}
-			if commandInfo.enabled != nil && !commandInfo.enabled(config) {
+			if !commandInfo.isEnabled(config) {
 				disabledCommands = true
 				continue
 			}

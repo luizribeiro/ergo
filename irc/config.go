@@ -378,6 +378,10 @@ type AccountConfig struct {
 	AuthScript  AuthScriptConfig          `yaml:"auth-script"`
 	OAuth2      oauth2.OAuth2BearerConfig `yaml:"oauth2"`
 	JWTAuth     jwt.JWTAuthConfig         `yaml:"jwt-auth"`
+
+	// service name -> command names to disable for it
+	DisabledServiceCommands map[string][]string `yaml:"disabled-service-commands"`
+	disabledServiceCommands map[*serviceCommand]bool
 }
 
 type ScriptConfig struct {
@@ -1596,6 +1600,11 @@ func LoadConfig(filename string) (config *Config, err error) {
 	}
 	if config.Accounts.VHosts.validRegexp == nil {
 		config.Accounts.VHosts.validRegexp = defaultValidVhostRegex
+	}
+
+	config.Accounts.disabledServiceCommands, err = resolveDisabledServiceCommands(config.Accounts.DisabledServiceCommands)
+	if err != nil {
+		return nil, err
 	}
 
 	if config.Accounts.AuthenticationEnabled {
