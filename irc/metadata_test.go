@@ -220,9 +220,9 @@ var (
 	nothing = map[string]string{}
 )
 
-// loadMetadataTestConfig loads default.yaml, with a plaintext listener
-// standing in for its TLS ones, and the given metadata settings
-func loadMetadataTestConfig(t *testing.T, enabled bool, prefixes ...string) (*Config, error) {
+// loadTestConfig loads default.yaml, with a plaintext listener standing in
+// for its TLS ones, after applying edit to the parsed YAML
+func loadTestConfig(t *testing.T, edit func(raw map[string]any)) (*Config, error) {
 	defaultYAML, err := os.ReadFile("../default.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -234,9 +234,7 @@ func loadMetadataTestConfig(t *testing.T, enabled bool, prefixes ...string) (*Co
 	server := raw["server"].(map[any]any)
 	server["listeners"] = map[string]any{"127.0.0.1:6667": map[string]any{}}
 	raw["languages"].(map[any]any)["enabled"] = false
-	metadata := raw["metadata"].(map[any]any)
-	metadata["enabled"] = enabled
-	metadata["private-key-prefixes"] = prefixes
+	edit(raw)
 	modified, err := yaml.Marshal(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +244,15 @@ func loadMetadataTestConfig(t *testing.T, enabled bool, prefixes ...string) (*Co
 		t.Fatal(err)
 	}
 	return LoadConfig(filename)
+}
+
+// loadMetadataTestConfig loads default.yaml with the given metadata settings
+func loadMetadataTestConfig(t *testing.T, enabled bool, prefixes ...string) (*Config, error) {
+	return loadTestConfig(t, func(raw map[string]any) {
+		metadata := raw["metadata"].(map[any]any)
+		metadata["enabled"] = enabled
+		metadata["private-key-prefixes"] = prefixes
+	})
 }
 
 func TestMetadataPrivateKeyConfig(t *testing.T) {
