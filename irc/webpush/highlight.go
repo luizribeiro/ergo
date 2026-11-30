@@ -43,11 +43,14 @@ func IsHighlight(text, nick string) bool {
 		return false
 	}
 
+	// neighbours and the URI check need the full text around each match
+	start := 0
 	for {
-		i := strings.Index(text, nick)
+		i := strings.Index(text[start:], nick)
 		if i < 0 {
 			return false
 		}
+		i += start
 
 		left, _ := utf8.DecodeLastRuneInString(text[:i])
 		right, _ := utf8.DecodeRuneInString(text[i+len(nick):])
@@ -55,6 +58,7 @@ func IsHighlight(text, nick string) bool {
 			return true
 		}
 
-		text = text[i+len(nick):]
+		_, size := utf8.DecodeRuneInString(text[i:])
+		start = i + size
 	}
 }
